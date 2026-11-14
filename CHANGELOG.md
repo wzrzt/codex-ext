@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.6.19 — 2026-11-14
+
+- Restore working collapsible **Account & Usage** and **Session Manager**
+  headings. Their last expanded/collapsed state is now saved per workspace and
+  restored on the next view or VS Code launch.
+- Indent Account & Usage content beneath its heading for a clearer sidebar
+  hierarchy.
+
 ## 0.6.18 — 2026-11-14
 
 - Restore persistent Codex conversation tabs automatically after a Mac sleep

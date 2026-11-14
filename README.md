@@ -67,7 +67,9 @@ The single, continuous sidebar follows the compact Claude Code layout. Its
 the signed-in email, plan, one progress bar per available Codex allowance
 window, and its reset time. The **Session Manager** panel below has a tab-style
 **Workspace / All sessions** switch, a search field, and a new-session action.
-The session list follows directly below it and retains groups, archive, and restore. Account usage is not a conversation token estimate.
+The two section headings are collapsible; their last state is remembered per
+workspace. The session list follows directly below it and retains groups,
+archive, and restore. Account usage is not a conversation token estimate.
 
 ## How it works
 

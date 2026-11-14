@@ -11,7 +11,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const bindings = new WorkspaceBindingStore(context.workspaceState);
   const sessions = new CodexSessionClient(context.workspaceState);
   const getShowAll = (): boolean => vscode.workspace.getConfiguration(CONFIGURATION_SECTION).get<boolean>(SHOW_ALL_SETTING, false);
-  const manager = new SessionControlsWebviewProvider(getShowAll(), bindings);
+  const manager = new SessionControlsWebviewProvider(getShowAll(), bindings, context.workspaceState);
 
   const updateContexts = async (): Promise<void> => {
     await vscode.commands.executeCommand('setContext', 'codexWorkspaceSessions.showAll', getShowAll());
