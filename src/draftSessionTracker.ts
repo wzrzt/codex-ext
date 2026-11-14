@@ -8,6 +8,8 @@ const TIMESTAMP_TOLERANCE_MS = 10_000;
 
 interface PendingDraft {
   readonly openedAt: number;
+  /** Unique official-editor URI returned when this empty draft was opened. */
+  readonly uri: vscode.Uri;
   readonly workspaceHash?: string;
   readonly workspacePaths: ReadonlySet<string>;
   readonly knownSessionIds: ReadonlySet<string>;
@@ -15,10 +17,10 @@ interface PendingDraft {
 
 export interface DraftSessionTrackerOptions {
   readonly listSessions: () => Promise<readonly CodexSession[]>;
-  readonly openDraft: () => Promise<void>;
+  readonly openDraft: () => Promise<vscode.Uri>;
   readonly currentWorkspaceHash: () => string | undefined;
   readonly currentWorkspacePaths: () => readonly string[];
-  readonly onSessionConfirmed: (session: CodexSession, workspaceHash: string) => Promise<void>;
+  readonly onSessionConfirmed: (session: CodexSession, workspaceHash: string, draftUri: vscode.Uri) => Promise<void>;
   readonly onSessionsChanged: (sessions: readonly CodexSession[]) => void;
 }
 
@@ -41,22 +43,22 @@ export class DraftSessionTracker implements vscode.Disposable {
     // appears after this point is eligible only if it also belongs to this
     // exact workspace, so unrelated existing conversations are never claimed.
     const existing = await this.options.listSessions();
-    const draft: PendingDraft = {
-      openedAt: Date.now(),
-      workspaceHash: this.options.currentWorkspaceHash(),
-      workspacePaths: new Set(this.options.currentWorkspacePaths().map((path) => resolve(path))),
-      knownSessionIds: new Set(existing.map((session) => session.sessionId))
-    };
-    this.drafts.push(draft);
-    this.ensurePolling();
-
+    const openedAt = Date.now();
+    const workspaceHash = this.options.currentWorkspaceHash();
+    const workspacePaths = new Set(this.options.currentWorkspacePaths().map((path) => resolve(path)));
+    const knownSessionIds = new Set(existing.map((session) => session.sessionId));
     try {
-      await this.options.openDraft();
+      const uri = await this.options.openDraft();
+      const draft: PendingDraft = {
+        openedAt,
+        uri,
+        workspaceHash,
+        workspacePaths,
+        knownSessionIds
+      };
+      this.drafts.push(draft);
+      this.ensurePolling();
     } catch (error) {
-      const index = this.drafts.indexOf(draft);
-      if (index >= 0) {
-        this.drafts.splice(index, 1);
-      }
       this.stopPollingIfIdle();
       throw error;
     }
@@ -110,7 +112,7 @@ export class DraftSessionTracker implements vscode.Disposable {
         if (!session || !draft.workspaceHash || this.options.currentWorkspaceHash() !== draft.workspaceHash) {
           continue;
         }
-        await this.options.onSessionConfirmed(session, draft.workspaceHash);
+        await this.options.onSessionConfirmed(session, draft.workspaceHash, draft.uri);
         claimed.add(session.sessionId);
         this.drafts.splice(this.drafts.indexOf(draft), 1);
       }

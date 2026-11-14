@@ -9,7 +9,7 @@ const SHOW_ALL_SETTING = 'showAllSessions';
 
 export function activate(context: vscode.ExtensionContext): void {
   const bindings = new WorkspaceBindingStore(context.workspaceState);
-  const sessions = new CodexSessionClient();
+  const sessions = new CodexSessionClient(context.workspaceState);
   const getShowAll = (): boolean => vscode.workspace.getConfiguration(CONFIGURATION_SECTION).get<boolean>(SHOW_ALL_SETTING, false);
   const manager = new SessionControlsWebviewProvider(getShowAll(), bindings);
 
@@ -29,13 +29,14 @@ export function activate(context: vscode.ExtensionContext): void {
     openDraft: () => sessions.createSession(),
     currentWorkspaceHash: () => bindings.getCurrentWorkspaceHash(),
     currentWorkspacePaths: () => bindings.getCurrentWorkspacePaths(),
-    onSessionConfirmed: (session, workspaceHash) => {
+    onSessionConfirmed: (session, workspaceHash, draftUri) => {
       // A workspace can change while a blank official editor is open. Do not
       // write a binding into a different workspace's state in that case.
       if (bindings.getCurrentWorkspaceHash() !== workspaceHash) {
         return Promise.resolve();
       }
-      return bindings.bindToCurrentWorkspace(session.sessionId).then(() => undefined);
+      return bindings.bindToCurrentWorkspace(session.sessionId)
+        .then(() => sessions.rememberDraftSession(draftUri, session.sessionId));
     },
     onSessionsChanged: (sessionList) => manager.setSessions(sessionList)
   });
@@ -165,6 +166,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(async () => { manager.refresh(); await updateContexts(); })
   );
+  context.subscriptions.push(new ResumeRecoveryMonitor(sessions));
   updateContexts().then(refresh, (error) => manager.setError(error));
 }
 
@@ -174,3 +176,38 @@ async function promptForGroupName(title: string, value = ''): Promise<string | u
 }
 
 export function deactivate(): void {}
+
+/** Detects a real system suspension without reloading tabs after normal focus changes. */
+class ResumeRecoveryMonitor implements vscode.Disposable {
+  private readonly timer: ReturnType<typeof setInterval>;
+  private lastTick = Date.now();
+  private recovering = false;
+
+  public constructor(private readonly sessions: CodexSessionClient) {
+    this.timer = setInterval(() => void this.checkForResume(), 10_000);
+  }
+
+  public dispose(): void {
+    clearInterval(this.timer);
+  }
+
+  private async checkForResume(): Promise<void> {
+    const now = Date.now();
+    const elapsed = now - this.lastTick;
+    this.lastTick = now;
+    // A ten-second timer delayed by this amount means the extension host was
+    // suspended (typically closing a laptop lid), not merely unfocused.
+    if (elapsed < 45_000 || this.recovering) {
+      return;
+    }
+    this.recovering = true;
+    try {
+      await this.sessions.recoverConversationTabsAfterSleep();
+    } catch {
+      // Manual Reload Current Codex Tab remains available if the official
+      // extension itself is unavailable after the resume.
+    } finally {
+      this.recovering = false;
+    }
+  }
+}

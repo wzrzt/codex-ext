@@ -101,9 +101,15 @@ workspace. No Codex Ext cloud service receives your conversations.
 9. **New session** opens an official Codex draft. It does not create a local
    conversation until you send the first message. After that, Codex Ext
    detects the real session and binds it to the workspace automatically.
-10. If an official Codex tab fails to initialize, right-click its tab and
-    choose **Reload Current Codex Tab**. This recreates only that editor tab;
-    unsent draft text in the tab is discarded.
+10. After a Mac sleep / resume, Codex Ext automatically recreates open,
+    persistent Codex conversation tabs once the official Codex extension is
+    ready. Empty drafts are left untouched, so they never turn into extra
+    conversations.
+11. If an official Codex tab still fails to initialize, right-click its tab
+    and choose **Reload Current Codex Tab**. For a draft that has already sent
+    its first message but did not receive an official title update, Codex Ext
+    reloads the original conversation instead of opening a blank new one.
+    Unsent draft text is still discarded.
 
 The extension follows VS Code's display language. English is the default and
 Simplified Chinese is provided when VS Code uses `zh-cn`.

@@ -9,12 +9,25 @@ import { promisify } from 'node:util';
 import { CodexSession, CodexUsage, CodexUsageWindow } from './types';
 
 const execFile = promisify(executeFile);
+const DRAFT_SESSION_MAPPINGS_KEY = 'resolvedDraftSessions';
+const MAX_DRAFT_SESSION_MAPPINGS = 100;
 
 /**
  * Owns the integration with the official Codex extension and its local state.
  * This extension intentionally has no dependency on codex-companion.
  */
 export class CodexSessionClient {
+  private readonly resolvedDraftSessions = new Map<string, string>();
+
+  public constructor(private readonly workspaceState?: vscode.Memento) {
+    const stored = workspaceState?.get<Record<string, string>>(DRAFT_SESSION_MAPPINGS_KEY, {});
+    for (const [uri, sessionId] of Object.entries(stored ?? {})) {
+      if (typeof sessionId === 'string' && sessionId) {
+        this.resolvedDraftSessions.set(uri, sessionId);
+      }
+    }
+  }
+
   public async listSessions(): Promise<readonly CodexSession[]> {
     const codexHome = this.getCodexHome();
     const stateSessions = await this.readCodexStateSessions(codexHome);
@@ -31,20 +44,18 @@ export class CodexSessionClient {
    * matching tab before reopening it clears a failed initial load.
    */
   public async reloadSessionTab(resource?: unknown): Promise<void> {
-    const uri = reviveUri(resource) ?? this.getActiveCodexConversationUri();
-    if (!uri || uri.scheme !== 'openai-codex') {
+    const sourceUri = reviveUri(resource) ?? this.getActiveCodexConversationUri();
+    if (!sourceUri || sourceUri.scheme !== 'openai-codex') {
       throw new Error(vscode.l10n.t('Select an open Codex conversation tab to reload it.'));
     }
-    const extension = vscode.extensions.getExtension('openai.chatgpt');
-    if (!extension) {
-      throw new Error(vscode.l10n.t('OpenAI Codex (openai.chatgpt) is required.'));
-    }
-    await extension.activate();
+    const uri = this.resolveReloadUri(sourceUri);
+    await this.activateOfficialCodex();
     const matchingTabs: vscode.Tab[] = [];
     let viewColumn = vscode.ViewColumn.Active;
     for (const group of vscode.window.tabGroups.all) {
       for (const tab of group.tabs) {
-        if (getTabInputUri(tab.input)?.toString() === uri.toString()) {
+        const tabUri = getTabInputUri(tab.input);
+        if (tabUri?.toString() === sourceUri.toString() || tabUri?.toString() === uri.toString()) {
           matchingTabs.push(tab);
           viewColumn = group.viewColumn;
         }
@@ -56,13 +67,66 @@ export class CodexSessionClient {
     await this.openConversationUri(uri, viewColumn);
   }
 
-  /** Opens the official Codex new-conversation route in the first editor group. */
-  public async createSession(): Promise<void> {
-    const extension = vscode.extensions.getExtension('openai.chatgpt');
-    if (!extension) {
-      throw new Error(vscode.l10n.t('OpenAI Codex (openai.chatgpt) is required.'));
+  /**
+   * Associates an official temporary `/new` editor with the real thread that
+   * Codex created after its first message.  The mapping is kept in
+   * workspaceState, so a later reload never turns that editor back into an
+   * empty conversation merely because the official extension missed its title
+   * update.
+   */
+  public async rememberDraftSession(draftUri: vscode.Uri, sessionId: string): Promise<void> {
+    this.resolvedDraftSessions.delete(draftUri.toString());
+    this.resolvedDraftSessions.set(draftUri.toString(), sessionId);
+    while (this.resolvedDraftSessions.size > MAX_DRAFT_SESSION_MAPPINGS) {
+      const oldest = this.resolvedDraftSessions.keys().next().value;
+      if (!oldest) {
+        break;
+      }
+      this.resolvedDraftSessions.delete(oldest);
     }
-    await extension.activate();
+    await this.persistDraftSessionMappings();
+  }
+
+  /**
+   * Recreates only persistent conversation editors after a machine resumes.
+   * Empty `/new` drafts are deliberately excluded: they have no server-side
+   * conversation yet and reopening one would create the exact blank tab the
+   * user is trying to avoid.
+   */
+  public async recoverConversationTabsAfterSleep(): Promise<void> {
+    const candidates: Array<{ sourceUri: vscode.Uri; uri: vscode.Uri; viewColumn: vscode.ViewColumn; tab: vscode.Tab }> = [];
+    for (const group of vscode.window.tabGroups.all) {
+      for (const tab of group.tabs) {
+        const sourceUri = getTabInputUri(tab.input);
+        if (!sourceUri || sourceUri.scheme !== 'openai-codex') {
+          continue;
+        }
+        const uri = this.resolveReloadUri(sourceUri);
+        if (!isPersistentConversationUri(uri)) {
+          continue;
+        }
+        candidates.push({ sourceUri, uri, viewColumn: group.viewColumn, tab });
+      }
+    }
+    if (candidates.length === 0) {
+      return;
+    }
+
+    // The official extension's UI host can still be waking when the extension
+    // host receives its first timer after macOS resumes. Give it a brief head
+    // start, then retry activation before rebuilding the affected tabs.
+    await delay(1_500);
+    await this.activateOfficialCodex(3);
+    await vscode.window.tabGroups.close(candidates.map((candidate) => candidate.tab), true);
+    for (const candidate of candidates) {
+      await this.openConversationUri(candidate.uri, candidate.viewColumn);
+      await delay(150);
+    }
+  }
+
+  /** Opens the official Codex new-conversation route in the first editor group. */
+  public async createSession(): Promise<vscode.Uri> {
+    await this.activateOfficialCodex();
     // The official command always opens the same `/new` URI, so VS Code focuses
     // an existing draft instead of opening another one. The official Codex
     // route parser intentionally ignores URI fragments; use one only as a
@@ -79,6 +143,7 @@ export class CodexSessionClient {
       preview: false,
       preserveFocus: false
     });
+    return uri;
   }
 
   /** Reads the account allowance exposed by the official Codex app-server. */
@@ -97,11 +162,7 @@ export class CodexSessionClient {
 
   /** Opens a conversation in the leftmost existing editor group, never Beside. */
   private async openInFirstEditorGroup(sessionId: string): Promise<void> {
-    const extension = vscode.extensions.getExtension('openai.chatgpt');
-    if (!extension) {
-      throw new Error(vscode.l10n.t('OpenAI Codex (openai.chatgpt) is required.'));
-    }
-    await extension.activate();
+    await this.activateOfficialCodex();
     const uri = vscode.Uri.from({
       scheme: 'openai-codex',
       authority: 'route',
@@ -121,6 +182,38 @@ export class CodexSessionClient {
   private getActiveCodexConversationUri(): vscode.Uri | undefined {
     const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
     return input ? getTabInputUri(input) : undefined;
+  }
+
+  private resolveReloadUri(sourceUri: vscode.Uri): vscode.Uri {
+    const sessionId = this.resolvedDraftSessions.get(sourceUri.toString());
+    return sessionId ? createConversationUri(sessionId) : sourceUri;
+  }
+
+  private async persistDraftSessionMappings(): Promise<void> {
+    if (!this.workspaceState) {
+      return;
+    }
+    await this.workspaceState.update(DRAFT_SESSION_MAPPINGS_KEY, Object.fromEntries(this.resolvedDraftSessions));
+  }
+
+  private async activateOfficialCodex(retries = 1): Promise<void> {
+    const extension = vscode.extensions.getExtension('openai.chatgpt');
+    if (!extension) {
+      throw new Error(vscode.l10n.t('OpenAI Codex (openai.chatgpt) is required.'));
+    }
+    let lastError: unknown;
+    for (let attempt = 0; attempt < retries; attempt += 1) {
+      try {
+        await extension.activate();
+        return;
+      } catch (error) {
+        lastError = error;
+        if (attempt + 1 < retries) {
+          await delay(750 * (attempt + 1));
+        }
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 
   /*
@@ -572,6 +665,23 @@ function reviveUri(value: unknown): vscode.Uri | undefined {
     query: typeof value.query === 'string' ? value.query : '',
     fragment: typeof value.fragment === 'string' ? value.fragment : ''
   });
+}
+
+function createConversationUri(sessionId: string): vscode.Uri {
+  return vscode.Uri.from({
+    scheme: 'openai-codex',
+    authority: 'route',
+    path: `/local/${sessionId}`
+  });
+}
+
+/** Only a real thread route is safe to recreate automatically after sleep. */
+function isPersistentConversationUri(uri: vscode.Uri): boolean {
+  return uri.scheme === 'openai-codex' && /^\/local\/[^/]+$/.test(uri.path);
+}
+
+function delay(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 function getTabInputUri(input: unknown): vscode.Uri | undefined {

@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.6.18 — 2026-11-14
+
+- Restore persistent Codex conversation tabs automatically after a Mac sleep
+  / resume, waiting for the official Codex extension to be ready first. Empty
+  drafts are never recreated automatically.
+- Remember the real thread created by each Codex Ext draft in workspace state.
+  Reloading a tab that failed to receive its official title update now opens
+  that original thread rather than a blank `/new` conversation.
+
 ## 0.6.17 — 2026-11-07
 
 - Fix **Reload Current Codex Tab** for failed official editors and Remote-SSH:
