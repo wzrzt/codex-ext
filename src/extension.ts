@@ -1,6 +1,5 @@
 import * as vscode from 'vscode';
 import { CodexSessionClient } from './codexCompanionClient';
-import { DraftSessionTracker } from './draftSessionTracker';
 import { SessionManagerAction, SessionControlsWebviewProvider } from './sessionControlsWebviewProvider';
 import { WorkspaceBindingStore } from './workspaceBindingStore';
 
@@ -9,64 +8,72 @@ const SHOW_ALL_SETTING = 'showAllSessions';
 
 export function activate(context: vscode.ExtensionContext): void {
   const bindings = new WorkspaceBindingStore(context.workspaceState);
-  const sessions = new CodexSessionClient(context.workspaceState);
+  const sessions = new CodexSessionClient();
   const getShowAll = (): boolean => vscode.workspace.getConfiguration(CONFIGURATION_SECTION).get<boolean>(SHOW_ALL_SETTING, false);
   const manager = new SessionControlsWebviewProvider(getShowAll(), bindings, context.workspaceState);
 
-  const updateContexts = async (): Promise<void> => {
-    await vscode.commands.executeCommand('setContext', 'codexWorkspaceSessions.showAll', getShowAll());
-    await vscode.commands.executeCommand('setContext', 'codexWorkspaceSessions.hasSearch', Boolean(manager.getQuery()));
+  // Schedule session and account updates independently. A forced refresh
+  // during an in-flight scan must see changes made after that scan started.
+  let sequence = 0;
+  let usageRequest: Promise<void> | undefined;
+  let lastUsage = 0;
+  const refreshSessions = async (force = true): Promise<void> => {
+    const ticket = ++sequence;
+    try {
+      const rows = await sessions.listSessions(force);
+      if (ticket === sequence) { manager.setSessions(rows); }
+    } catch (error) {
+      if (ticket === sequence) { manager.setError(error); }
+    }
   };
-
-  const refresh = async (): Promise<void> => {
-    const [sessionResult, usageResult] = await Promise.allSettled([sessions.listSessions(), sessions.readUsage()]);
-    if (sessionResult.status === 'fulfilled') { manager.setSessions(sessionResult.value); } else { manager.setError(sessionResult.reason); }
-    if (usageResult.status === 'fulfilled') { manager.setUsage(usageResult.value); } else { manager.setUsageError(usageResult.reason); }
+  const refreshUsage = (): Promise<void> => {
+    if (!usageRequest) {
+      lastUsage = Date.now();
+      usageRequest = sessions.readUsage().then(data => manager.setUsage(data), error => manager.setUsageError(error))
+        .finally(() => { usageRequest = undefined; });
+    }
+    return usageRequest;
   };
-
-  const drafts = new DraftSessionTracker({
-    listSessions: () => sessions.listSessions(),
-    openDraft: () => sessions.createSession(),
-    currentWorkspaceHash: () => bindings.getCurrentWorkspaceHash(),
-    currentWorkspacePaths: () => bindings.getCurrentWorkspacePaths(),
-    onSessionConfirmed: (session, workspaceHash, draftUri) => {
-      // A workspace can change while a blank official editor is open. Do not
-      // write a binding into a different workspace's state in that case.
-      if (bindings.getCurrentWorkspaceHash() !== workspaceHash) {
-        return Promise.resolve();
-      }
-      return bindings.bindToCurrentWorkspace(session.sessionId)
-        .then(() => sessions.rememberDraftSession(draftUri, session.sessionId));
-    },
-    onSessionsChanged: (sessionList) => manager.setSessions(sessionList)
-  });
+  const refresh = () => {
+    void refreshUsage();
+    return refreshSessions();
+  };
+  const syncVisible = () => {
+    if (!manager.visible) { return; }
+    void refreshSessions(false);
+    if (Date.now() - lastUsage >= 300000) { void refreshUsage(); }
+  };
+  const syncTab = () => manager.setActive(sessions.activeId());
+  const timer = setInterval(syncVisible, 15000);
 
   const setShowAll = async (showAll: boolean): Promise<void> => {
     const target = vscode.workspace.workspaceFile || vscode.workspace.workspaceFolders ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
     await vscode.workspace.getConfiguration(CONFIGURATION_SECTION).update(SHOW_ALL_SETTING, showAll, target);
     manager.setShowAll(showAll);
-    await updateContexts();
   };
 
   const sessionFor = (sessionId: string) => manager.findSession(sessionId);
   const openSession = async (sessionId: string): Promise<void> => {
     const session = sessionFor(sessionId);
     if (!session) { return; }
+    const workspace = getShowAll() ? undefined : bindings.getCurrentWorkspaceHash();
     await sessions.openSession(session);
-    await bindings.bindToCurrentWorkspace(session.sessionId);
+    if (workspace && workspace === bindings.getCurrentWorkspaceHash()) {
+      await bindings.bindToCurrentWorkspace(session.sessionId);
+    }
     manager.refresh();
   };
   const renameSession = async (sessionId: string): Promise<void> => {
     const session = sessionFor(sessionId);
-    if (session) { await sessions.renameSession(session); await refresh(); }
+    if (session) { await sessions.renameSession(session); await refreshSessions(); }
   };
   const archiveSession = async (sessionId: string): Promise<void> => {
     const session = sessionFor(sessionId);
-    if (session) { await sessions.archiveSession(session); await refresh(); }
+    if (session) { await sessions.archiveSession(session); await refreshSessions(); }
   };
   const restoreSession = async (sessionId: string): Promise<void> => {
     const session = sessionFor(sessionId);
-    if (session?.archived) { await sessions.restoreArchivedSession(session); await refresh(); }
+    if (session?.archived) { await sessions.restoreArchivedSession(session); await refreshSessions(); }
   };
   const moveToGroup = async (sessionId: string): Promise<void> => {
     const session = sessionFor(sessionId);
@@ -89,29 +96,29 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   const renameGroup = async (groupName: string): Promise<void> => {
     const name = await promptForGroupName(vscode.l10n.t('Rename session group'), groupName);
-    if (name && name !== groupName) { await bindings.renameGroup(groupName, name); manager.refresh(); }
+    if (name && name !== groupName) { await bindings.renameGroup(groupName, name); manager.changeGroupState(groupName, name); manager.refresh(); }
   };
   const deleteGroup = async (groupName: string): Promise<void> => {
     const remove = vscode.l10n.t('Remove group');
     const confirmed = await vscode.window.showWarningMessage(vscode.l10n.t('Remove group "{0}"? Sessions will become ungrouped.', groupName), { modal: true }, remove);
-    if (confirmed === remove) { await bindings.removeGroup(groupName); manager.refresh(); }
+    if (confirmed === remove) { await bindings.removeGroup(groupName); manager.changeGroupState(groupName); manager.refresh(); }
   };
   const dropSession = async (sessionId: string, target: 'active' | 'archived', groupName?: string): Promise<void> => {
     const session = sessionFor(sessionId);
     if (!session) { return; }
     if (target === 'archived') {
-      if (!session.archived) { await sessions.archiveSession(session); await refresh(); }
+      if (!session.archived) { await sessions.archiveSession(session); await refreshSessions(); }
       return;
     }
     if (session.archived) { await sessions.restoreArchivedSession(session); }
     await bindings.assignGroup(sessionId, groupName);
-    await refresh();
+    await refreshSessions();
   };
   const handleAction = async (action: SessionManagerAction): Promise<void> => {
     switch (action.command) {
       case 'scope': return setShowAll(action.showAll);
-      case 'search': manager.setQuery(action.query); return updateContexts();
-      case 'newSession': return drafts.createDraft();
+      case 'search': manager.setQuery(action.query, true); return;
+      case 'newSession': await sessions.createSession(); return;
       case 'refresh': return refresh();
       case 'createGroup': return createGroup();
       case 'open': return openSession(action.sessionId);
@@ -137,10 +144,40 @@ export function activate(context: vscode.ExtensionContext): void {
     });
   };
 
+  // Webview buttons supply an ID, palette commands need an explicit target.
+  const sessionCommand = (command: 'open' | 'archive' | 'rename' | 'moveToGroup' | 'restore') =>
+    async (arg?: unknown) => {
+      await refreshSessions(false);
+      const items = manager.scopedSessions().filter(s => Boolean(s.archived) === (command === 'restore'));
+      const given = typeof arg === 'string' ? arg : (arg as { sessionId?: string } | undefined)?.sessionId;
+      const session = given ? items.find(s => s.sessionId === given) :
+        (await vscode.window.showQuickPick(items.map(s => ({ label: s.title, detail: s.sessionId, session: s })),
+          { title: vscode.l10n.t('Choose a Codex session') }))?.session;
+      if (session) { await handleAction({ command, sessionId: session.sessionId }); }
+    };
+  const groupCommand = (command: 'renameGroup' | 'deleteGroup') => async (arg?: unknown) => {
+    const groups = bindings.getGroupNames();
+    const groupName = typeof arg === 'string' ? arg : await vscode.window.showQuickPick([...groups],
+      { title: vscode.l10n.t('Choose a session group') });
+    if (groupName && groups.includes(groupName)) { await handleAction({ command, groupName }); }
+  };
+
   context.subscriptions.push(
+    { dispose: () => clearInterval(timer) },
+    manager.onVisible(syncVisible),
+    vscode.window.tabGroups.onDidChangeTabs(syncTab),
+    vscode.window.tabGroups.onDidChangeTabGroups(syncTab),
+    vscode.window.onDidChangeWindowState(e => { if (e.focused) { syncVisible(); } }),
+    vscode.commands.registerCommand('codexWorkspaceSessions.openSession', sessionCommand('open')),
+    vscode.commands.registerCommand('codexWorkspaceSessions.renameSession', sessionCommand('rename')),
+    vscode.commands.registerCommand('codexWorkspaceSessions.archiveSession', sessionCommand('archive')),
+    vscode.commands.registerCommand('codexWorkspaceSessions.restoreArchivedSession', sessionCommand('restore')),
+    vscode.commands.registerCommand('codexWorkspaceSessions.moveToGroup', sessionCommand('moveToGroup')),
+    vscode.commands.registerCommand('codexWorkspaceSessions.createGroup', createGroup),
+    vscode.commands.registerCommand('codexWorkspaceSessions.renameGroup', groupCommand('renameGroup')),
+    vscode.commands.registerCommand('codexWorkspaceSessions.deleteGroup', groupCommand('deleteGroup')),
     vscode.window.registerWebviewViewProvider('codexWorkspaceSessions.controls', manager),
     manager.onDidRequestAction(runAction),
-    drafts,
     vscode.commands.registerCommand('codexWorkspaceSessions.focus', () => vscode.commands.executeCommand('codexWorkspaceSessions.controls.focus')),
     vscode.commands.registerCommand('codexWorkspaceSessions.toggleSessionScope', () => setShowAll(!getShowAll())),
     vscode.commands.registerCommand('codexWorkspaceSessions.showAllSessions', () => setShowAll(true)),
@@ -149,7 +186,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('codexWorkspaceSessions.reloadCurrentTab', (resource?: unknown) => sessions.reloadSessionTab(resource)),
     vscode.commands.registerCommand('codexWorkspaceSessions.newSession', async () => {
       try {
-        await drafts.createDraft();
+        await sessions.createSession();
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         void vscode.window.showErrorMessage(vscode.l10n.t('Codex Ext: {0}', detail));
@@ -157,17 +194,17 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand('codexWorkspaceSessions.searchSessions', async () => {
       const value = await vscode.window.showInputBox({ title: vscode.l10n.t('Search Codex Ext'), prompt: vscode.l10n.t('Filter session titles. Leave empty to clear the filter.'), value: manager.getQuery() });
-      if (value !== undefined) { manager.setQuery(value); await updateContexts(); }
+      if (value !== undefined) { manager.setQuery(value); }
     }),
-    vscode.commands.registerCommand('codexWorkspaceSessions.clearSearch', async () => { manager.setQuery(''); await updateContexts(); }),
+    vscode.commands.registerCommand('codexWorkspaceSessions.clearSearch', () => manager.setQuery('')),
     vscode.workspace.onDidChangeConfiguration(async (event) => {
-      if (event.affectsConfiguration(`${CONFIGURATION_SECTION}.${SHOW_ALL_SETTING}`)) { manager.setShowAll(getShowAll()); await updateContexts(); }
-      if (event.affectsConfiguration(`${CONFIGURATION_SECTION}.codexHome`)) { await refresh(); }
+      if (event.affectsConfiguration(`${CONFIGURATION_SECTION}.${SHOW_ALL_SETTING}`)) { manager.setShowAll(getShowAll()); }
+      if (event.affectsConfiguration(`${CONFIGURATION_SECTION}.codexHome`)) { await refreshSessions(); }
     }),
-    vscode.workspace.onDidChangeWorkspaceFolders(async () => { manager.refresh(); await updateContexts(); })
+    vscode.workspace.onDidChangeWorkspaceFolders(() => manager.refresh())
   );
   context.subscriptions.push(new ResumeRecoveryMonitor(sessions));
-  updateContexts().then(refresh, (error) => manager.setError(error));
+  syncTab();
 }
 
 async function promptForGroupName(title: string, value = ''): Promise<string | undefined> {
@@ -203,9 +240,8 @@ class ResumeRecoveryMonitor implements vscode.Disposable {
     this.recovering = true;
     try {
       await this.sessions.recoverConversationTabsAfterSleep();
-    } catch {
-      // Manual Reload Current Codex Tab remains available if the official
-      // extension itself is unavailable after the resume.
+    } catch (error) {
+      void vscode.window.showErrorMessage(vscode.l10n.t('Codex Ext: {0}', String(error)));
     } finally {
       this.recovering = false;
     }

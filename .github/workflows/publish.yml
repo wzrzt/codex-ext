@@ -28,6 +28,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run regression tests
+        run: npm test
+
       - name: Build and publish local usage bridge
         working-directory: local-bridge
         run: ../node_modules/.bin/vsce publish --oidc --skip-duplicate

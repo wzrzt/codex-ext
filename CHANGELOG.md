@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.6.20 — 2026-12-14
+
+- Discover sqlite3 on the workspace host, coalesce scans and cache metadata.
+  Bound JSONL reads to the first record and six concurrent streams. Handle
+  compressed and plain archives and include automation threads.
+- Replace creation-order draft matching with explicit selection for ambiguous
+  tabs. Wake recovery now prompts by default and targets only the active saved
+  tab. A cancelled close prevents reopening.
+- Search titles live, remember group state, show activity times and highlight
+  the active saved session. Opening from All sessions no longer binds it.
+- Load usage independently, flag stale results, refresh visible views, restore
+  command handlers and use a fresh script nonce per webview document.
+- Add synthetic regression tests and a three-OS CI matrix. Thanks to
+  [@jOeOOeOj](https://github.com/wzrzt/codex-ext/issues/2) for the review.
+
 ## 0.6.19 — 2026-11-14
 
 - Restore working collapsible **Account & Usage** and **Session Manager**

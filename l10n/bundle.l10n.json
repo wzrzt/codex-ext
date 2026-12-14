@@ -68,5 +68,15 @@
   "Rename session group": "Rename session group",
   "Remove group \"{0}\"? Sessions will become ungrouped.": "Remove group \"{0}\"? Sessions will become ungrouped.",
   "Remove group": "Remove group",
-  "Enter a group name.": "Enter a group name."
+  "Enter a group name.": "Enter a group name.",
+  "Refresh failed. Showing previous usage.": "Refresh failed. Showing previous usage.",
+  "Choose a conversation to open. The draft will stay open.": "Choose a conversation to open. The draft will stay open.",
+  "Save pending changes before reloading this tab.": "Save pending changes before reloading this tab.",
+  "Reload": "Reload",
+  "Reload this Codex tab? Unsent prompts and attachments may be lost.": "Reload this Codex tab? Unsent prompts and attachments may be lost.",
+  "If this Codex tab failed after sleep, reload it? Unsent input may be lost.": "If this Codex tab failed after sleep, reload it? Unsent input may be lost.",
+  "Choose a Codex session": "Choose a Codex session",
+  "Choose a session group": "Choose a session group",
+  "OpenAI Codex (openai.chatgpt) is required.": "OpenAI Codex (openai.chatgpt) is required.",
+  "Codex Ext: {0}": "Codex Ext: {0}"
 }

@@ -13,12 +13,14 @@ official Codex editor.
   sessions on the current workspace host. The selected scope also applies to
   archived sessions.
 - **Account & Usage** — show the signed-in account, plan, available Codex
-  allowance windows, and their reset times.
+  allowance windows, reset times and last update. Sessions load independently.
+- **Fast sidebar** — filter titles as you type, see relative activity times
+  and follow the active saved tab. Folding is remembered per workspace.
 - **Practical session management** — search, rename, group, archive, restore,
   and drag conversations between groups or into Archived.
 - **No empty conversations** — **New session** opens an official Codex draft.
-  A real conversation is created only after the first message, then it is
-  automatically associated with the workspace that opened it.
+  The first message creates a conversation. Workspace membership comes
+  from Codex metadata. Draft order is never used to guess a conversation ID.
 - **Native Codex experience** — clicking a session opens the official Codex
   conversation editor; Codex Ext does not implement or proxy the chat UI.
 - **Localized sidebar** — English and Simplified Chinese follow VS Code's
@@ -56,10 +58,16 @@ local account usage stay independent and correct.
 The extension opens sessions in the leftmost existing editor group through the
 official Codex conversation editor.
 
-It reads Codex Desktop's local thread state to retain the same user-facing
+It reads the workspace host’s Codex thread state to retain the same user-facing
 titles, workspace associations, and archive state as Codex. If that state is
-unavailable, it falls back to `session_index.jsonl`. Rename, archive, and
-restore use the app-server bundled with the official Codex extension; this
+unavailable, it falls back to `session_index.jsonl`. SQLite is read-only.
+Codex Ext looks for sqlite3 on the workspace host, including absolute PATH
+entries. JSONL discovery reads the first metadata record (up to 1 MiB)
+with at most six streams and caches metadata in memory. Archive discovery
+recognizes .jsonl and .jsonl.zst. Without native Zstandard support or readable
+metadata, use All sessions to find archives without a workspace path.
+
+Rename, archive, and restore use the app-server bundled with the official Codex extension; this
 keeps changes consistent with Codex without directly editing its local state.
 
 The single, continuous sidebar follows the compact Claude Code layout. Its
@@ -95,23 +103,23 @@ workspace. No Codex Ext cloud service receives your conversations.
 6. The **Archived** group follows the same scope filter. Clicking an archived
    row, or its restore action, restores that exact session to the active list.
    Rename, archive, and restore update the actual Codex conversation.
-7. Existing sessions are matched to their original workspace from Codex's local
-   session metadata. Opening a session also binds it to the current workspace
-   automatically, covering sessions whose metadata is unavailable.
-8. Use the search field to filter titles. Click a session to open it in a
-   Codex editor tab.
-9. **New session** opens an official Codex draft. It does not create a local
-   conversation until you send the first message. After that, Codex Ext
-   detects the real session and binds it to the workspace automatically.
-10. After a Mac sleep / resume, Codex Ext automatically recreates open,
-    persistent Codex conversation tabs once the official Codex extension is
-    ready. Empty drafts are left untouched, so they never turn into extra
-    conversations.
-11. If an official Codex tab still fails to initialize, right-click its tab
-    and choose **Reload Current Codex Tab**. For a draft that has already sent
-    its first message but did not receive an official title update, Codex Ext
-    reloads the original conversation instead of opening a blank new one.
-    Unsent draft text is still discarded.
+7. Opening a session in **Workspace** binds it there. Opening it in **All
+   sessions** leaves workspace bindings unchanged. Existing bindings survive
+   upgrades.
+8. Type to search active and archived titles. Clear the search to return to
+   your saved group layout. Use arrow keys and Enter on focused session rows.
+9. **New session** opens an official draft. The visible sidebar checks for
+   changes every 15 seconds and refreshes local usage every five minutes.
+   A failed usage refresh marks the previous snapshot as stale.
+10. Right-click a tab and select **Reload Current Codex Tab**. A saved
+    conversation reloads after confirmation. When a tab still has a draft
+    route, pick the conversation by title and ID. The draft stays open.
+11. After a possible wake, **manual** (default) offers to reload the active
+    saved Codex tab. Set `codexWorkspaceSessions.resumeRecovery` to `off`
+    to disable prompts or `auto` to reload that tab automatically. Dirty tabs
+    are skipped. The official editor might not report unsent text, attachments
+    or ongoing work. Reloading can discard these. Detection uses a timer on
+    the workspace host and can miss local sleep in Remote SSH.
 
 The extension follows VS Code's display language. English is the default and
 Simplified Chinese is provided when VS Code uses `zh-cn`.
@@ -139,8 +147,8 @@ replaced.
 ## Privacy and data handling
 
 - Session titles, local workspace metadata, and archive state are read from
-  the local Codex state on your computer; they are not sent to a Codex Ext
-  service.
+  Codex data on the workspace host. There is no Codex Ext cloud service
+  or secondary full-text index.
 - Account and allowance data are requested from the official Codex extension's
   local app-server only.
 - Session grouping and workspace bindings are stored in VS Code
@@ -148,7 +156,7 @@ replaced.
 
 ## 中文说明
 
-Codex Ext 是一个独立的 VS Code 扩展，用来管理本机的 OpenAI Codex 会话。
+Codex Ext 是一个独立的 VS Code 扩展，用来管理本机或远端工作区的 OpenAI Codex 会话。
 
 ### 安装
 
@@ -170,16 +178,12 @@ code --install-extension wzrzt.codex-ext
 运行在本机，读取本机 Codex 的登录账户和用量；两者通过 VS Code 命令通信，
 因此远端会话与本机账户用量可以同时正确显示。
 
-- 按当前工作区或全部本地会话筛选；已归档会话也遵循该范围。
-- 显示官方 Codex 本地 app-server 返回的账户、套餐与可用额度。
-- 支持搜索、新建会话、新建分组、重命名、归档、恢复，以及拖拽到分组或
-  Archived。
-- 点击“新建会话”只会打开官方 Codex 草稿页；未发送消息便关闭时不会产生
-  空白会话。首次发送消息后，扩展会自动识别真实会话并绑定到当前工作区。
-- 官方 Codex 标签页加载失败时，可右键标签页并选择“重新加载当前 Codex
-  标签页”。该操作只重建当前标签页，但会丢弃该标签页中尚未发送的草稿内容。
-- 会话标题、工作区信息与归档状态只从本机 Codex 数据中读取；扩展不提供或
-  使用远端数据服务。
+- 工作区筛选同时覆盖活跃和归档会话，包含自动任务。在“全部会话”中打开会话不会新增工作区绑定，已有绑定保留。
+- 输入关键词即时过滤标题，清空后恢复分组展开状态。支持新建、重命名、拖拽分组、归档和恢复。侧栏显示最近活动时间，并高亮能识别的当前会话。
+- 侧栏可见时每 15 秒检查会话变化，每 5 分钟刷新本机用量。用量失败会标记旧数据，不阻塞会话加载。
+- 新建草稿不预建会话。右键重载已保存的会话前会询问。若标签仍是草稿地址，请从列表选择真实会话，原草稿会保留。
+- 疑似唤醒时，默认只询问是否重载当前已保存的 Codex 标签页。`codexWorkspaceSessions.resumeRecovery` 可设为 `off`、`manual`（默认）或 `auto`。自动模式可能丢失未发送的输入或附件。远端主机的计时器可能感知不到本机休眠。
+- 优先只读查询工作区主机上的 SQLite。回退读取 JSONL 时只解析首条元数据，最多 6 路并发。缺少解压支持或无法读取路径时，请在“全部会话”中查找归档。本扩展不建立聊天正文索引。
 
 ## Acknowledgements
 

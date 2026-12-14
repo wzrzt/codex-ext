@@ -2,7 +2,7 @@
   "name": "codex-ext",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.6.19",
+  "version": "0.6.20",
   "publisher": "wzrzt",
   "license": "MIT",
   "repository": {
@@ -176,46 +176,12 @@
     "menus": {
       "view/title": [
         {
-          "command": "codexWorkspaceSessions.showAllSessions",
-          "when": "view == codexWorkspaceSessions.activity && !codexWorkspaceSessions.showAll",
-          "group": "navigation@1"
-        },
-        {
-          "command": "codexWorkspaceSessions.showWorkspaceSessions",
-          "when": "view == codexWorkspaceSessions.activity && codexWorkspaceSessions.showAll",
-          "group": "navigation@1"
-        },
-        {
-          "command": "codexWorkspaceSessions.searchSessions",
-          "when": "view == codexWorkspaceSessions.activity",
-          "group": "navigation@2"
-        },
-        {
-          "command": "codexWorkspaceSessions.clearSearch",
-          "when": "view == codexWorkspaceSessions.activity && codexWorkspaceSessions.hasSearch",
-          "group": "navigation@3"
-        },
-        {
           "command": "codexWorkspaceSessions.refreshSessions",
-          "when": "view == codexWorkspaceSessions.activity",
+          "when": "view == codexWorkspaceSessions.controls",
           "group": "navigation@4"
-        },
-        {
-          "command": "codexWorkspaceSessions.createGroup",
-          "when": "view == codexWorkspaceSessions.activity",
-          "group": "navigation@5"
-        },
-        {
-          "command": "codexWorkspaceSessions.newSession",
-          "when": "view == codexWorkspaceSessions.activity",
-          "group": "navigation@0"
         }
       ],
       "commandPalette": [
-        {
-          "command": "codexWorkspaceSessions.openSession",
-          "when": "false"
-        },
         {
           "command": "codexWorkspaceSessions.reloadCurrentTab",
           "when": "resourceScheme == openai-codex"
@@ -226,38 +192,6 @@
           "command": "codexWorkspaceSessions.reloadCurrentTab",
           "when": "resourceScheme == openai-codex",
           "group": "1_codex-ext"
-        }
-      ],
-      "view/item/context": [
-        {
-          "command": "codexWorkspaceSessions.renameSession",
-          "when": "view == codexWorkspaceSessions.activity && viewItem == codexWorkspaceSessions.session",
-          "group": "inline@1"
-        },
-        {
-          "command": "codexWorkspaceSessions.archiveSession",
-          "when": "view == codexWorkspaceSessions.activity && viewItem == codexWorkspaceSessions.session",
-          "group": "inline@2"
-        },
-        {
-          "command": "codexWorkspaceSessions.moveToGroup",
-          "when": "view == codexWorkspaceSessions.activity && viewItem == codexWorkspaceSessions.session",
-          "group": "inline@3"
-        },
-        {
-          "command": "codexWorkspaceSessions.restoreArchivedSession",
-          "when": "view == codexWorkspaceSessions.activity && viewItem == codexWorkspaceSessions.archivedSession",
-          "group": "inline@1"
-        },
-        {
-          "command": "codexWorkspaceSessions.renameGroup",
-          "when": "view == codexWorkspaceSessions.activity && viewItem == codexWorkspaceSessions.customGroup",
-          "group": "inline@1"
-        },
-        {
-          "command": "codexWorkspaceSessions.deleteGroup",
-          "when": "view == codexWorkspaceSessions.activity && viewItem == codexWorkspaceSessions.customGroup",
-          "group": "inline@2"
         }
       ]
     },
@@ -275,6 +209,17 @@
           "default": "",
           "scope": "window",
           "description": "%configuration.codexHome.description%"
+        },
+        "codexWorkspaceSessions.resumeRecovery": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "off",
+            "auto"
+          ],
+          "default": "manual",
+          "scope": "window",
+          "description": "%configuration.resumeRecovery.description%"
         }
       }
     }
@@ -283,12 +228,14 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "vscode:prepublish": "npm run compile",
-    "package": "vsce package --no-dependencies"
+    "package": "vsce package --no-dependencies",
+    "test": "npm run compile && tsc --noEmit -p local-bridge && node --test test/regression.test.cjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
     "@types/vscode": "^1.96.0",
     "@vscode/vsce": "^4.1.0",
     "typescript": "^5.7.2"
-  }
+  },
+  "l10n": "./l10n"
 }

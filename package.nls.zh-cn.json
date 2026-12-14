@@ -1,6 +1,6 @@
 {
   "displayName": "Codex Ext",
-  "description": "支持远端会话、本机用量、搜索、分组、归档与标签页重载的 Codex 管理扩展。",
+  "description": "按工作区管理本机与 SSH 远端 Codex 会话，支持即时标题搜索、分组、归档、单标签重载和本机用量。",
   "activitybar.title": "Codex Ext",
   "view.title": "\u200b",
   "usage.view.title": "账户与用量",
@@ -25,5 +25,6 @@
   "command.deleteGroup": "移除分组",
   "configuration.title": "Codex Ext",
   "configuration.showAll.description": "显示所有 Codex 会话，而非仅显示已绑定到当前工作区的会话。",
-  "configuration.codexHome.description": "可选的 Codex 数据目录。留空则使用 CODEX_HOME 或 ~/.codex。"
+  "configuration.codexHome.description": "可选的 Codex 数据目录。留空则使用 CODEX_HOME 或 ~/.codex。",
+  "configuration.resumeRecovery.description": "疑似休眠唤醒后如何处理当前已保存的 Codex 会话。manual 先询问，off 不处理，auto 自动重载，可能丢失未发送的内容。"
 }

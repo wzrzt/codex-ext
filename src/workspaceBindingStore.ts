@@ -35,28 +35,14 @@ export class WorkspaceBindingStore {
       .sort();
   }
 
-  public isBoundToCurrentWorkspace(sessionId: string): boolean {
-    const workspaceHash = this.getCurrentWorkspaceHash();
-    return workspaceHash !== undefined && this.read()[sessionId] === workspaceHash;
-  }
-
-  /**
-   * A session belongs to this workspace when it was explicitly bound here or
-   * when Codex's own immutable session metadata names one of its folders.
-   * The latter makes the first install useful for existing conversations.
-   */
-  public belongsToCurrentWorkspace(session: CodexSession): boolean {
-    if (this.isBoundToCurrentWorkspace(session.sessionId)) {
-      return true;
-    }
-
-    const folders = vscode.workspace.workspaceFolders;
-    if (!folders || folders.length === 0 || !session.workspacePaths?.length) {
-      return false;
-    }
-
-    const workspacePaths = new Set(folders.map((folder) => resolve(folder.uri.fsPath)));
-    return session.workspacePaths.some((path) => workspacePaths.has(resolve(path)));
+  // Compute the hash and folder set once per render, including archived rows.
+  public filterWorkspace(rows: readonly CodexSession[]): CodexSession[] {
+    const hash = this.getCurrentWorkspaceHash();
+    if (!hash) { return []; }
+    const bound = this.read();
+    const roots = new Set(this.getCurrentWorkspacePaths());
+    return rows.filter(row => bound[row.sessionId] === hash ||
+      row.workspacePaths?.some(path => roots.has(resolve(path))));
   }
 
   public async bindToCurrentWorkspace(sessionId: string): Promise<boolean> {

@@ -1,6 +1,6 @@
 {
   "displayName": "Codex Ext",
-  "description": "Remote-aware Codex session manager with local usage, search, groups, archive, and tab reload.",
+  "description": "Manage local and Remote-SSH Codex sessions with live title search, groups, archives, single-tab reload and local usage.",
   "activitybar.title": "Codex Ext",
   "view.title": "\u200b",
   "usage.view.title": "Account & Usage",
@@ -25,5 +25,6 @@
   "command.deleteGroup": "Remove Group",
   "configuration.title": "Codex Ext",
   "configuration.showAll.description": "Show all Codex sessions instead of only sessions bound to the current workspace.",
-  "configuration.codexHome.description": "Optional Codex data directory. Leave empty to use CODEX_HOME or ~/.codex."
+  "configuration.codexHome.description": "Optional Codex data directory. Leave empty to use CODEX_HOME or ~/.codex.",
+  "configuration.resumeRecovery.description": "After a possible wake, prompt to reload the active saved conversation (manual), do nothing (off), or reload automatically (auto, may discard unsent input)."
 }

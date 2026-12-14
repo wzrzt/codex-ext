@@ -68,5 +68,15 @@
   "Rename session group": "重命名会话分组",
   "Remove group \"{0}\"? Sessions will become ungrouped.": "移除分组“{0}”？其中的会话将变为未分组。",
   "Remove group": "移除分组",
-  "Enter a group name.": "请输入分组名称。"
+  "Enter a group name.": "请输入分组名称。",
+  "Refresh failed. Showing previous usage.": "刷新失败，当前显示上次用量。",
+  "Choose a conversation to open. The draft will stay open.": "选择要打开的会话。原草稿将保留。",
+  "Save pending changes before reloading this tab.": "请先保存更改，再重新加载此标签页。",
+  "Reload": "重新加载",
+  "Reload this Codex tab? Unsent prompts and attachments may be lost.": "重新加载此 Codex 标签页？未发送的内容和附件可能丢失。",
+  "If this Codex tab failed after sleep, reload it? Unsent input may be lost.": "如果此 Codex 标签页在休眠后出现异常，是否重新加载？未发送的内容可能丢失。",
+  "Choose a Codex session": "选择 Codex 会话",
+  "Choose a session group": "选择会话分组",
+  "OpenAI Codex (openai.chatgpt) is required.": "需要安装 OpenAI Codex (openai.chatgpt)。",
+  "Codex Ext: {0}": "Codex Ext：{0}"
 }
