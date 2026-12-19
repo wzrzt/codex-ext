@@ -79,4 +79,5 @@
   "Choose a session group": "Choose a session group",
   "OpenAI Codex (openai.chatgpt) is required.": "OpenAI Codex (openai.chatgpt) is required.",
   "Codex Ext: {0}": "Codex Ext: {0}"
+  ,"Status": "Status", "All": "All", "Active": "Active", "Recently used": "Recently used", "Pin session": "Pin session", "Unpin session": "Unpin session", "Local host": "Local host", "Remote host: {0}": "Remote host: {0}"
 }

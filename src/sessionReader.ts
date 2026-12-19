@@ -62,6 +62,7 @@ interface Metadata {
   sessionId: string;
   workspacePaths: readonly string[];
   internal: boolean;
+  source?: 'user' | 'automation';
 }
 
 export class SessionReader {
@@ -114,10 +115,10 @@ export class SessionReader {
 
   private async database(exe: string, paths: string[], titles: Map<string, IndexedSession>): Promise<CodexSession[] | undefined> {
     const query = [
-      'SELECT hex(id), hex(title), hex(name), hex(cwd),',
+      'SELECT hex(id), hex(title), hex(name), hex(cwd), hex(thread_source),',
       'CASE WHEN archived THEN 1 ELSE 0 END, COALESCE(recency_at_ms, 0)',
       'FROM threads',
-      "WHERE COALESCE(thread_source, 'user') IN ('user','automation')",
+      "WHERE COALESCE(thread_source, 'user') = 'user' OR (thread_source = 'automation' AND archived = 1)",
       'ORDER BY recency_at_ms DESC, id DESC;'
     ].join(' ');
     for (const file of paths) {
@@ -125,15 +126,17 @@ export class SessionReader {
         const { stdout } = await run(exe, ['-readonly', '-separator', '\t', file, query],
           { timeout: 8000, maxBuffer: 32 * 1024 * 1024 });
         return stdout.split(/\r?\n/).flatMap((line): CodexSession[] => {
-          const [id, title, name, cwd, archived, time] = line.split('\t');
+          const [id, title, name, cwd, source, archived, time] = line.split('\t');
           const sessionId = decodeSqliteHex(id);
           if (!sessionId) { return []; }
+          const displayTitle = decodeSqliteHex(name)?.trim() || titles.get(sessionId)?.title?.trim() || decodeSqliteHex(title)?.trim();
+          if (!displayTitle) { return []; }
           const folder = decodeSqliteHex(cwd);
           return [{
-            sessionId, title: decodeSqliteHex(name)?.trim() || titles.get(sessionId)?.title ||
-              decodeSqliteHex(title) || vscode.l10n.t('Untitled session'),
+            sessionId, title: displayTitle,
             workspacePaths: folder ? [folder] : [], archived: archived === '1',
-            updatedAt: parseEpochMilliseconds(Number(time))
+            updatedAt: parseEpochMilliseconds(Number(time)),
+            source: decodeSqliteHex(source) === 'automation' ? 'automation' : 'user'
           }];
         });
       } catch { /* Missing schema or unreadable database: use the alternate path, then JSONL. */ }
@@ -176,7 +179,7 @@ export class SessionReader {
     for (const sessionId of new Set([...latest.keys(), ...files.keys()])) {
       const item = latest.get(sessionId);
       const meta = records.get(sessionId);
-      if (meta?.internal || (item && isGuardianReview(item.title))) { continue; }
+      if (meta?.internal || (meta?.source === 'automation' && !item?.title?.trim()) || (item && isGuardianReview(item.title))) { continue; }
       rows.push({ sessionId, title: item?.title || vscode.l10n.t('Archived session'),
         updatedAt: item?.updatedAt, archived: files.get(sessionId)?.archived ?? false,
         workspacePaths: meta?.workspacePaths });
@@ -241,7 +244,8 @@ function parseSessionMetadata(contents: string): Metadata | undefined {
     ].filter((path): path is string => Boolean(path));
     const internal = ['guardian_review', 'subagent'].includes(String(payload.thread_source)) ||
       (isRecord(payload.source) && 'subagent' in payload.source);
-    return { sessionId, internal, workspacePaths: [...new Set(roots)] };
+    const source = payload.thread_source === 'automation' ? 'automation' : payload.thread_source === 'user' ? 'user' : undefined;
+    return { sessionId, internal, source, workspacePaths: [...new Set(roots)] };
   } catch {
     return undefined;
   }

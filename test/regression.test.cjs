@@ -114,7 +114,7 @@ test('read-only SQLite filters internal sources, supports automation and falls b
     const file = join(home, 'state_5.sqlite');
     execFileSync('sqlite3', [file, "CREATE TABLE threads(id,title,name,cwd,archived,recency_at_ms,thread_source);" +
       "INSERT INTO threads VALUES ('a','x','任务','/demo',1,133,'automation'),('b','x','','',0,120,'subagent')," +
-      "('c','x','','',0,119,'guardian_review'),('d','y','','',0,2,NULL);"]);
+      "('c','x','','',0,119,'guardian_review'),('e','','','',0,1,'automation'),('d','y','','',0,2,NULL);"]);
     const reader = new SessionReader();
     const rows = await reader.list(home);
     assert.deepEqual(rows.map(s => [s.sessionId,s.archived,s.title]), [['a',true,'任务'],['d',false,'y']]);
@@ -208,6 +208,22 @@ test('workspace scope, archive group state and stale usage survive independent u
   assert.match(next.messages[0].list,/data-key="archived" data-expanded="true"/);
   assert.match(next.webview.html,/account-panel section is-collapsed/);
   assert.notEqual(next.webview.html.match(/nonce="([^"]+)"/)[1], original.match(/nonce="([^"]+)"/)[1]);
+});
+
+test('pins and recent status ordering are workspace-local', async () => {
+  const state = memory();
+  const store = new Store(state);
+  await store.markOpened('old');
+  await new Promise(resolve => setTimeout(resolve, 2));
+  await store.markOpened('new');
+  await store.togglePinned('old');
+  const rows = store.sortSessions([
+    {sessionId:'new', title:'New', updatedAt:100},
+    {sessionId:'old', title:'Old', updatedAt:200}
+  ]);
+  assert.deepEqual(rows.map(row => row.sessionId), ['old','new']);
+  assert.equal(store.isPinned('old'), true);
+  assert.equal(store.isRecent('new'), true);
 });
 
 test('run the actual sidebar search and clear handlers with active and archived rows', () => {

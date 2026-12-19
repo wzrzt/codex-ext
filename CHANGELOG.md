@@ -12,6 +12,14 @@ All notable changes to this project are documented in this file.
 - Derive the Codex app-server client version from the extension package instead
   of keeping a release number hard-coded in the protocol initialization.
 
+## 0.6.21 — 2026-12-19
+
+- Hide empty automation placeholders without deleting Codex data. Real user and
+  archived sessions remain visible, including sessions whose title arrives late.
+- Add workspace-local pinned sessions and recent-open ordering.
+- Add status filtering for All, Active, Recently used, and Archived sessions.
+- Show whether the session source is the local host or a Remote-SSH host.
+
 ## 0.6.20 — 2026-12-14
 
 - Discover sqlite3 on the workspace host, coalesce scans and cache metadata.

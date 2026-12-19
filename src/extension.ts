@@ -58,6 +58,7 @@ export function activate(context: vscode.ExtensionContext): void {
     if (!session) { return; }
     const workspace = getShowAll() ? undefined : bindings.getCurrentWorkspaceHash();
     await sessions.openSession(session);
+    await bindings.markOpened(session.sessionId);
     if (workspace && workspace === bindings.getCurrentWorkspaceHash()) {
       await bindings.bindToCurrentWorkspace(session.sessionId);
     }
@@ -118,6 +119,7 @@ export function activate(context: vscode.ExtensionContext): void {
     switch (action.command) {
       case 'scope': return setShowAll(action.showAll);
       case 'search': manager.setQuery(action.query, true); return;
+      case 'status': manager.setStatus(action.status); return;
       case 'newSession': await sessions.createSession(); return;
       case 'refresh': return refresh();
       case 'createGroup': return createGroup();
@@ -126,6 +128,7 @@ export function activate(context: vscode.ExtensionContext): void {
       case 'archive': return archiveSession(action.sessionId);
       case 'restore': return restoreSession(action.sessionId);
       case 'moveToGroup': return moveToGroup(action.sessionId);
+      case 'togglePin': await bindings.togglePinned(action.sessionId); manager.refresh(); return;
       case 'drop': return dropSession(action.sessionId, action.target, action.groupName);
       case 'renameGroup': return renameGroup(action.groupName);
       case 'deleteGroup': return deleteGroup(action.groupName);

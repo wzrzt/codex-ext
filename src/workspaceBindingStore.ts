@@ -6,6 +6,9 @@ import { CodexSession, SessionGroups, SessionWorkspaceBindings } from './types';
 const BINDINGS_KEY = 'sessionWorkspaceBindings';
 const GROUPS_KEY = 'sessionGroups';
 const GROUP_NAMES_KEY = 'sessionGroupNames';
+const PINNED_KEY = 'sessionPinned';
+const RECENT_KEY = 'sessionRecentOpened';
+const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Persists bindings in workspaceState, which VS Code scopes to the currently
@@ -62,6 +65,46 @@ export class WorkspaceBindingStore {
     return this.readGroups()[sessionId];
   }
 
+  public isPinned(sessionId: string): boolean {
+    return this.readPinned().includes(sessionId);
+  }
+
+  public async togglePinned(sessionId: string): Promise<boolean> {
+    const pinned = new Set(this.readPinned());
+    if (pinned.has(sessionId)) {
+      pinned.delete(sessionId);
+    } else {
+      pinned.add(sessionId);
+    }
+    await this.workspaceState.update(PINNED_KEY, [...pinned]);
+    return pinned.has(sessionId);
+  }
+
+  public async markOpened(sessionId: string): Promise<void> {
+    const recent = this.workspaceState.get<Record<string, number>>(RECENT_KEY, {});
+    await this.workspaceState.update(RECENT_KEY, { ...recent, [sessionId]: Date.now() });
+  }
+
+  public getLastOpened(sessionId: string): number | undefined {
+    const value = this.workspaceState.get<Record<string, number>>(RECENT_KEY, {})[sessionId];
+    return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+  }
+
+  public isRecent(sessionId: string, now = Date.now()): boolean {
+    const opened = this.getLastOpened(sessionId);
+    return opened !== undefined && now - opened <= RECENT_WINDOW_MS;
+  }
+
+  public sortSessions(rows: readonly CodexSession[]): CodexSession[] {
+    return [...rows].sort((left, right) => {
+      const pinned = Number(this.isPinned(right.sessionId)) - Number(this.isPinned(left.sessionId));
+      if (pinned) { return pinned; }
+      const recent = (this.getLastOpened(right.sessionId) ?? 0) - (this.getLastOpened(left.sessionId) ?? 0);
+      if (recent) { return recent; }
+      return (right.updatedAt ?? 0) - (left.updatedAt ?? 0) || left.title.localeCompare(right.title);
+    });
+  }
+
   public getGroupNames(): readonly string[] {
     return [...new Set([...this.readGroupNames(), ...Object.values(this.readGroups())])]
       .sort((left, right) => left.localeCompare(right));
@@ -108,6 +151,10 @@ export class WorkspaceBindingStore {
 
   private readGroups(): SessionGroups {
     return this.workspaceState.get<SessionGroups>(GROUPS_KEY, {});
+  }
+
+  private readPinned(): readonly string[] {
+    return this.workspaceState.get<readonly string[]>(PINNED_KEY, []);
   }
 
   private readGroupNames(): readonly string[] {

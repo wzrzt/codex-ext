@@ -307,8 +307,9 @@ export class CodexSessionClient {
 
       void (async () => {
         try {
+          const ownExtension = vscode.extensions.getExtension('wzrzt.codex-ext');
           await request('initialize', {
-            clientInfo: { name: 'codex-ext', version: '0.6.20' }
+            clientInfo: { name: 'codex-ext', version: ownExtension?.packageJSON?.version ?? 'unknown' }
           });
           send({ method: 'initialized', params: {} });
           finish(undefined, await action(request));

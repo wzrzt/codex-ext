@@ -12,7 +12,11 @@ export interface CodexSession {
    * workspace that originally created them.
    */
   readonly workspacePaths?: readonly string[];
+  /** Source used by Codex to create the thread. */
+  readonly source?: 'user' | 'automation';
 }
+
+export type SessionStatusFilter = 'all' | 'active' | 'recent' | 'archived';
 
 /** A single account-allowance window reported by the official Codex app-server. */
 export interface CodexUsageWindow {

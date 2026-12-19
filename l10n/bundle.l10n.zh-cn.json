@@ -79,4 +79,5 @@
   "Choose a session group": "选择会话分组",
   "OpenAI Codex (openai.chatgpt) is required.": "需要安装 OpenAI Codex (openai.chatgpt)。",
   "Codex Ext: {0}": "Codex Ext：{0}"
+  ,"Status": "状态", "All": "全部", "Active": "活动", "Recently used": "最近使用", "Pin session": "置顶会话", "Unpin session": "取消置顶", "Local host": "本机", "Remote host: {0}": "远程主机：{0}"
 }

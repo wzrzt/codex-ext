@@ -14,8 +14,9 @@ official Codex editor.
   archived sessions.
 - **Account & Usage** — show the signed-in account, plan, available Codex
   allowance windows, reset times and last update. Sessions load independently.
-- **Fast sidebar** — filter titles as you type, see relative activity times
-  and follow the active saved tab. Folding is remembered per workspace.
+- **Fast sidebar** — filter titles as you type, see relative activity times,
+  pin important sessions, sort by recent use, and filter by status. Folding is
+  remembered per workspace.
 - **Practical session management** — search, rename, group, archive, restore,
   and drag conversations between groups or into Archived.
 - **No empty conversations** — **New session** opens an official Codex draft.
@@ -77,7 +78,9 @@ window, and its reset time. The **Session Manager** panel below has a tab-style
 **Workspace / All sessions** switch, a search field, and a new-session action.
 The two section headings are collapsible; their last state is remembered per
 workspace. The session list follows directly below it and retains groups,
-archive, and restore. Account usage is not a conversation token estimate.
+archive, restore, pinned sessions, recent-open ordering, and status filters.
+The host label identifies whether the list comes from the local machine or a
+Remote-SSH host. Account usage is not a conversation token estimate.
 
 ## How it works
 
@@ -108,6 +111,9 @@ workspace. No Codex Ext cloud service receives your conversations.
    upgrades.
 8. Type to search active and archived titles. Clear the search to return to
    your saved group layout. Use arrow keys and Enter on focused session rows.
+   Hover a session and use the pin action to keep it at the top. Opening a
+   session from Codex Ext records it as recently used for seven days. **Active**
+   means not archived, while **Recently used** means opened from this sidebar.
 9. **New session** opens an official draft. The visible sidebar checks for
    changes every 15 seconds and refreshes local usage every five minutes.
    A failed usage refresh marks the previous snapshot as stale.
