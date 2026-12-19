@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+- Filter synthetic empty `automation` rows from the session list without deleting
+  Codex data. Keep real archived and newly-created sessions visible by checking
+  the index and rollout metadata before hiding a row.
+- Add regression coverage for empty automation placeholders, delayed title
+  synchronization, and archive restore visibility.
+- Derive the Codex app-server client version from the extension package instead
+  of keeping a release number hard-coded in the protocol initialization.
+
 ## 0.6.20 — 2026-12-14
 
 - Discover sqlite3 on the workspace host, coalesce scans and cache metadata.
