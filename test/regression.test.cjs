@@ -174,6 +174,30 @@ function memory() {
   const map = new Map();
   return { get: (k,d) => map.get(k) ?? d, update: async (k,v) => map.set(k,v) };
 }
+function filterPaths(t, roots, paths) {
+  const previous = vs.workspace.workspaceFolders;
+  t.after(() => { vs.workspace.workspaceFolders = previous; });
+  vs.workspace.workspaceFolders = roots.map(fsPath => ({ uri: { fsPath, toString: () => fsPath } }));
+  const rows = paths.map(path => ({ sessionId: path, workspacePaths: [path] }));
+  return new Store(memory()).filterWorkspace(rows).map(row => row.sessionId);
+}
+
+test('Windows workspace matches extended drive and UNC paths without matching siblings', {
+  skip: process.platform !== 'win32'
+}, t => {
+  const roots = ['c:\\Work\\Demo', '\\\\?\\UNC\\server\\share\\Repo'];
+  const matches = ['\\\\?\\C:\\work\\DEMO', 'C:/Work/Demo/', '\\\\SERVER\\share\\repo'];
+  assert.deepEqual(filterPaths(t, roots, [
+    ...matches, 'C:\\Work\\Demo2', 'C:\\Work\\Demo\\child', '\\\\server\\other\\Repo'
+  ]), matches);
+});
+
+test('POSIX workspace paths retain case-sensitive matching', {
+  skip: process.platform === 'win32'
+}, t => {
+  assert.deepEqual(filterPaths(t, ['/work/Demo'], ['/work/Demo/', '/work/demo']), ['/work/Demo/']);
+});
+
 function attach(provider) {
   let receive;
   const messages = [];

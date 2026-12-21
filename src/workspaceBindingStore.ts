@@ -10,6 +10,15 @@ const PINNED_KEY = 'sessionPinned';
 const RECENT_KEY = 'sessionRecentOpened';
 const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
+// SQLite can store extended-length Windows paths while VS Code uses ordinary paths.
+function workspacePathKey(value: string): string {
+  if (process.platform !== 'win32') { return resolve(value); }
+  const path = value.replace(/\//g, '\\')
+    .replace(/^\\\\\?\\UNC\\/i, '\\\\')
+    .replace(/^\\\\\?\\(?=[a-z]:\\)/i, '');
+  return resolve(path).toLowerCase();
+}
+
 /**
  * Persists bindings in workspaceState, which VS Code scopes to the currently
  * opened workspace. The hash remains useful if a state store is migrated or
@@ -43,9 +52,9 @@ export class WorkspaceBindingStore {
     const hash = this.getCurrentWorkspaceHash();
     if (!hash) { return []; }
     const bound = this.read();
-    const roots = new Set(this.getCurrentWorkspacePaths());
+    const roots = new Set(this.getCurrentWorkspacePaths().map(workspacePathKey));
     return rows.filter(row => bound[row.sessionId] === hash ||
-      row.workspacePaths?.some(path => roots.has(resolve(path))));
+      row.workspacePaths?.some(path => roots.has(workspacePathKey(path))));
   }
 
   public async bindToCurrentWorkspace(sessionId: string): Promise<boolean> {
