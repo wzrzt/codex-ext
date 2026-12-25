@@ -1,9 +1,9 @@
 import * as vscode from 'vscode';
 import { spawn } from 'node:child_process';
-import { access } from 'node:fs/promises';
+import { access, readdir, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import * as readline from 'node:readline';
 
 interface UsageWindow {
@@ -47,7 +47,10 @@ async function readUsage(): Promise<UsageSnapshot> {
 }
 
 async function withAppServer<T>(action: (request: Request) => Promise<T>): Promise<T> {
-  const executable = await findLocalCodexExecutable();
+  const executable = await findLocalCodexExecutable().catch((error: NodeJS.ErrnoException) => {
+    if (error.code == null) { throw error; }
+    throw new Error(`Could not inspect local Codex installations. ${diagnosticSummary(error.code)}`);
+  });
   const codexHome = process.env.CODEX_HOME || join(homedir(), '.codex');
   return new Promise<T>((resolve, reject) => {
     const child = spawn(executable, ['app-server'], {
@@ -59,6 +62,15 @@ async function withAppServer<T>(action: (request: Request) => Promise<T>): Promi
     const pending = new Map<number, PendingRequest>();
     let nextId = 1;
     let finished = false;
+    let initialized = false;
+    let diagnostics = '';
+    const fail = (detail = '') => {
+      if (finished) { return; }
+      const stage = initialized ? 'Codex usage request failed.' : 'Could not start the local Codex app server.';
+      const reason = diagnosticSummary(`${detail}\n${diagnostics}`);
+      console.warn('Codex Ext Local Bridge:', stage, reason);
+      finish(new Error(`${stage} ${reason}`));
+    };
 
     const finish = (error?: Error, value?: T): void => {
       if (finished) { return; }
@@ -87,10 +99,12 @@ async function withAppServer<T>(action: (request: Request) => Promise<T>): Promi
       send({ id, method, params });
     });
 
-    child.once('error', (error) => finish(error));
-    child.once('exit', () => { if (!finished) { finish(new Error('Codex app server exited unexpectedly.')); } });
-    child.stdin.once('error', (error) => finish(error));
-    child.stderr.resume();
+    child.once('error', (error) => fail(error.message));
+    child.once('close', () => fail());
+    child.stdin.once('error', (error) => fail(error.message));
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      diagnostics = (diagnostics + chunk).slice(-8192);
+    });
     output.on('line', (line) => {
       let message: unknown;
       try { message = JSON.parse(line); } catch { return; }
@@ -115,36 +129,107 @@ async function withAppServer<T>(action: (request: Request) => Promise<T>): Promi
     void (async () => {
       try {
         await request('initialize', { clientInfo: { name: 'codex-ext-local-bridge', version: '0.1.0' } });
+        initialized = true;
         send({ method: 'initialized', params: {} });
         finish(undefined, await action(request));
       } catch (error) {
-        finish(error instanceof Error ? error : new Error(String(error)));
+        fail(error instanceof Error ? error.message : '');
       }
     })();
   });
 }
 
 async function findLocalCodexExecutable(): Promise<string> {
-  const candidates: string[] = [];
+  const home = homedir();
+  const mac = process.platform === 'darwin';
+  const windows = process.platform === 'win32';
+  const platform = mac ? 'macos' : windows ? 'windows' : 'linux';
+  const architecture = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
+  const executable = windows ? 'codex.exe' : 'codex';
+  const bundled = join('bin', `${platform}-${architecture}`, executable);
   const officialExtension = vscode.extensions.getExtension('openai.chatgpt');
   if (officialExtension) {
-    await officialExtension.activate();
-    const platform = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
-    const architecture = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
-    candidates.push(join(officialExtension.extensionPath, 'bin', `${platform}-${architecture}`, process.platform === 'win32' ? 'codex.exe' : 'codex'));
+    const candidate = join(officialExtension.extensionPath, bundled);
+    if (await isExecutable(candidate)) { return candidate; }
   }
-  if (process.platform === 'darwin') {
-    candidates.push('/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex');
-  }
-  for (const candidate of candidates) {
-    try {
-      await access(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      // Check the next known local Codex installation.
+  if (mac) {
+    for (const root of ['/Applications', join(home, 'Applications')]) {
+      for (const app of ['ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
+        'Codex.app/Contents/Resources/codex']) {
+        const candidate = join(root, app);
+        if (await isExecutable(candidate)) { return candidate; }
+      }
     }
   }
-  throw new Error('Unable to find a local Codex executable. Install OpenAI Codex or ChatGPT locally.');
+
+  // The UI extension can run in a remote window where the extension registry only exposes the remote Codex installation.
+  for (const root of new Set([dirname(dirname(__dirname)), join(home, '.vscode', 'extensions')])) {
+    const entries = await readdir(root).catch((error: NodeJS.ErrnoException) => {
+      if (!canSkipPath(error)) { throw error; }
+      return [];
+    });
+    const installations = entries.filter(entry => /^openai\.chatgpt-\d/.test(entry))
+      .sort((left, right) => right.localeCompare(left, 'en', { numeric: true }));
+    for (const installation of installations) {
+      const candidate = join(root, installation, bundled);
+      if (await isExecutable(candidate)) { return candidate; }
+    }
+  }
+
+  const directories = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
+  if (mac) { directories.push('/opt/homebrew/bin', '/usr/local/bin'); }
+  directories.push(join(home, '.bun', 'bin'), join(home, '.local', 'bin'), join(home, '.npm-global', 'bin'));
+  for (const directory of new Set(directories)) {
+    const candidate = join(directory, executable);
+    if (await isExecutable(candidate)) {
+      return (mac ? await nativeMacCli(candidate, architecture) : undefined) ?? candidate;
+    }
+  }
+  throw new Error('No executable Codex installation was found on the VS Code client. Install OpenAI Codex locally.');
+}
+
+async function isExecutable(path: string): Promise<boolean> {
+  try {
+    if (!(await stat(path)).isFile()) { return false; }
+    await access(path, constants.X_OK);
+    return true;
+  } catch (error) {
+    if (canSkipPath(error as NodeJS.ErrnoException)) { return false; }
+    throw error;
+  }
+}
+
+function canSkipPath(error: NodeJS.ErrnoException): boolean {
+  return ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].includes(error.code ?? '');
+}
+
+async function nativeMacCli(path: string, architecture: string): Promise<string | undefined> {
+  const target = await realpath(path);
+  if (!target.endsWith('/@openai/codex/bin/codex.js')) { return undefined; }
+  // The npm launcher requires Node.js on PATH, which may be absent in a GUI-launched extension host.
+  const cli = dirname(dirname(target));
+  const vendor = join(`codex-darwin-${process.arch}`, 'vendor', `${architecture}-apple-darwin`);
+  for (const root of [dirname(cli), join(cli, 'node_modules', '@openai')]) {
+    for (const suffix of ['bin/codex', 'codex/codex']) {
+      const binary = join(root, vendor, suffix);
+      if (await isExecutable(binary)) { return binary; }
+    }
+  }
+  return undefined;
+}
+
+function diagnosticSummary(detail: string): string {
+  // Both stderr and RPC errors may contain credentials, account data, or request bodies.
+  if (/\bproxy\b|\b407\b/i.test(detail)) { return 'A proxy error was reported.'; }
+  if (/certificate|\bCERT_[A-Z_]+\b|\bTLS\b|\bSSL\b/i.test(detail)) { return 'A TLS or certificate error was reported.'; }
+  if (/\bENOTFOUND\b|\bEAI_AGAIN\b|\bDNS\b/i.test(detail)) { return 'DNS resolution failed.'; }
+  if (/timed?\s*out|\bETIMEDOUT\b/i.test(detail)) { return 'The request timed out.'; }
+  if (/\bECONN(?:RESET|REFUSED)\b|connection (?:reset|refused)/i.test(detail)) { return 'The connection was reset or refused.'; }
+  const status = /\b(?:HTTP(?:\/\d(?:\.\d)?)?|status(?: code)?)\s*[:=]?\s*([45]\d\d)\b/i.exec(detail)?.[1];
+  if (status) { return `The service returned HTTP ${status}.`; }
+  if (/\bEACCES\b|\bEPERM\b/i.test(detail)) { return 'Permission was denied.'; }
+  if (/\bENOENT\b|\bENOEXEC\b/i.test(detail)) { return 'The executable or its runtime could not be launched.'; }
+  return 'Codex returned no recognized diagnostic.';
 }
 
 function parseUsage(response: unknown, accountResponse: unknown): UsageSnapshot {

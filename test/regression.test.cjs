@@ -140,7 +140,7 @@ function tabs(paths, mode = 'manual') {
 test('two ambiguous drafts never auto-claim a thread or close another tab', async () => {
   const a = new Uri('/extension/panel/new','A'), b = new Uri(a.path,'B');
   const { closed, opened } = tabs([a,b,new Uri('/local/B')]);
-  const client = new Client();
+  const client = new Client(memory());
   client.listSessions = async () => ['B','A'].map(sessionId => ({ sessionId, title:'same' }));
   vs.window.showQuickPick = async items => items[0];
   await client.reloadSessionTab({...b});
@@ -152,7 +152,7 @@ test('two ambiguous drafts never auto-claim a thread or close another tab', asyn
 
 test('wake requires consent, rechecks tab and handles a cancelled close', async () => {
   const {group,closed,opened} = tabs([new Uri('/local/a'),new Uri('/local/b')]);
-  const client = new Client();
+  const client = new Client(memory());
   await client.recoverConversationTabsAfterSleep();
   assert.equal(closed.length,0);
   vs.window.showInformationMessage = async () => { group.activeTab = group.tabs[1]; return 'Reload'; };
@@ -174,6 +174,130 @@ function memory() {
   const map = new Map();
   return { get: (k,d) => map.get(k) ?? d, update: async (k,v) => map.set(k,v) };
 }
+
+test('restores an open conversation once without changing its group lock', async t => {
+  const uri = new Uri('/local/first');
+  const { group: left } = tabs([uri]);
+  left.viewColumn = 1;
+  const right = { viewColumn: 2, tabs: [], locked: true };
+  vs.window.tabGroups.all.push(right);
+  const [tab] = left.tabs;
+  const state = memory();
+  await state.update('sessionControls.openOrder', [uri.path, '/local/closed']);
+  await state.update('sessionControls.columns', { [uri.path]: 2, '/local/closed': 2 });
+  const client = new Client(state);
+  const restored = [];
+  vs.commands.executeCommand = async (_, source, editor, options) => {
+    restored.push({ source, editor, options });
+    right.tabs.push(left.tabs.pop());
+    tab.group = right;
+  };
+  const restoration = client.startRestoring();
+  t.after(() => restoration.dispose());
+  client.syncConversationTabs();
+  assert.deepEqual(restored, []);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].source, uri);
+  assert.equal(restored[0].options.viewColumn, 2);
+  assert.equal(restored[0].options.preserveFocus, true);
+  assert.equal(right.locked, true);
+
+  left.tabs.push(right.tabs.pop());
+  tab.group = left;
+  client.syncConversationTabs();
+  assert.equal(restored.length, 1);
+  assert.equal(state.get('sessionControls.columns')[uri.path], 1);
+});
+
+test('reuses an open conversation and follows the oldest remaining Codex tab', async () => {
+  const draft = new Uri('/extension/panel/new', 'draft');
+  const existing = new Uri('/local/other', 'original');
+  const { group: left, opened } = tabs([existing]);
+  left.viewColumn = 1;
+  const right = { viewColumn: 2, tabs: [] };
+  const tab = { group: right, input: { uri: draft } };
+  right.tabs.push(tab);
+  vs.window.tabGroups.all.push(right);
+  const state = memory();
+  await state.update('sessionControls.openOrder', [draft.toString(), existing.path]);
+  const client = new Client(state);
+  await client.openSession({ sessionId: 'other' });
+  await client.openSession({ sessionId: 'fresh' });
+  await client.createSession();
+  assert.deepEqual(opened, [[existing.path, 1], ['/local/fresh', 2], [draft.path, 2]]);
+
+  tab.input.uri = new Uri('/local/sent');
+  client.syncConversationTabs();
+  await client.openSession({ sessionId: 'next' });
+  assert.deepEqual(opened.at(-1), ['/local/next', 2]);
+  right.tabs.length = 0;
+  client.syncConversationTabs();
+  await client.openSession({ sessionId: 'after-close' });
+  assert.deepEqual(opened.at(-1), ['/local/after-close', 1]);
+});
+
+for (const path of ['/local/recent', '/extension/panel/new']) {
+  test('routes a newly activated ' + path + ' back to the focused Codex group', () => {
+    const { group, opened } = tabs([new Uri('/local/source')]);
+    group.locked = true;
+    const other = { viewColumn: 1, tabs: [] };
+    const groups = vs.window.tabGroups;
+    groups.all.unshift(other);
+    const client = new Client(memory());
+    client.syncWindowTabs();
+    const tab = { group: other, input: { uri: new Uri(path) } };
+    other.tabs.push(tab);
+    client.syncWindowTabs([tab]);
+    assert.deepEqual(opened, []);
+    groups.activeTabGroup = other;
+    other.activeTab = tab;
+    client.syncWindowTabs();
+    client.syncWindowTabs();
+    assert.deepEqual(opened, [[path, 2]]);
+    assert.equal(group.locked, true);
+  });
+}
+
+test('ignores existing conversations, background tabs and Codex Ext opens', async () => {
+  const { group, opened } = tabs([new Uri('/local/source')]);
+  const other = { viewColumn: 1, tabs: [] };
+  const groups = vs.window.tabGroups;
+  groups.all.unshift(other);
+  const client = new Client(memory());
+  client.syncWindowTabs();
+  function add(uri, focus) {
+    const tab = { group: other, input: { uri } };
+    other.tabs.push(tab);
+    if (focus) {
+      groups.activeTabGroup = other;
+      other.activeTab = tab;
+    }
+    client.syncWindowTabs([tab]);
+  }
+  add(new Uri('/local/background'), false);
+  add(new Uri('/local/source'), true);
+  assert.deepEqual(opened, []);
+  groups.activeTabGroup = group;
+  client.syncWindowTabs();
+  vs.commands.executeCommand = async (_, uri, editor, opts) => {
+    opened.push([uri.path, opts.viewColumn]);
+    if (opened.length === 1) { add(uri, true); }
+  };
+  await client.openSession({ sessionId: 'own' });
+  assert.equal(opened.length, 1);
+});
+
+test('offers bridge installation only when the bridge command is unavailable', async () => {
+  const client = new Client(memory());
+  vs.commands.executeCommand = async command => { throw new Error(`command '${command}' not found`); };
+  await assert.rejects(client.readUsage(), /Install and enable Codex Ext Local Bridge/);
+  vs.commands.executeCommand = async () => { throw new Error('Codex usage request failed. DNS resolution failed.'); };
+  await assert.rejects(client.readUsage(), /Could not read local Codex usage: Codex usage request failed. DNS resolution failed/);
+  vs.commands.executeCommand = async () => undefined;
+  await assert.rejects(client.readUsage(), /The local usage bridge returned no data/);
+});
+
 function attach(provider) {
   let receive;
   const messages = [];
