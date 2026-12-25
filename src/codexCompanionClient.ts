@@ -9,6 +9,20 @@ import { randomUUID } from 'node:crypto';
 import { CodexSession, CodexUsage } from './types';
 import { SessionReader } from './sessionReader';
 
+interface ConversationTab {
+  readonly tab: vscode.Tab;
+  readonly uri: vscode.Uri;
+  readonly index: number;
+  readonly tabCount: number;
+}
+
+interface TabRestoration {
+  readonly columns: Map<string, vscode.ViewColumn>;
+  readonly corrected: Set<string>;
+  timeout: ReturnType<typeof setTimeout>;
+  ready: boolean;
+}
+
 /**
  * Owns the integration with the official Codex extension and its local state.
  * This extension intentionally has no dependency on codex-companion.
@@ -16,6 +30,149 @@ import { SessionReader } from './sessionReader';
 export class CodexSessionClient {
   private readonly reader = new SessionReader();
   private readonly reloading = new Set<string>();
+  private tabs = new Map<string, ConversationTab>();
+  private order: string[];
+  private columns: Record<string, vscode.ViewColumn>;
+  private restoration?: TabRestoration;
+  private correcting?: string;
+
+  public constructor(private readonly workspaceState: vscode.Memento) {
+    this.order = workspaceState.get('sessionControls.openOrder', []);
+    this.columns = workspaceState.get('sessionControls.columns', {});
+  }
+
+  public startRestoring(): vscode.Disposable {
+    const dispose = () => {
+      if (this.restoration) {
+        clearTimeout(this.restoration.timeout);
+        this.restoration = undefined;
+      }
+    };
+    const finish = () => {
+      dispose();
+      this.syncConversationTabs();
+    };
+    if (!this.order.length && !vscode.window.tabGroups.all.some(group => group.tabs.some(tab => {
+      const uri = getTabInputUri(tab.input);
+      return uri && conversationKey(uri);
+    }))) {
+      return { dispose };
+    }
+
+    const restoration: TabRestoration = {
+      columns: new Map(Object.entries(this.columns)), corrected: new Set(),
+      timeout: setTimeout(finish, 15_000), ready: false
+    };
+    this.restoration = restoration;
+    void this.activateOfficialCodex().then(() => {
+      if (this.restoration !== restoration) { return; }
+      clearTimeout(restoration.timeout);
+      restoration.timeout = setTimeout(finish, 5_000);
+      restoration.ready = true;
+      this.syncConversationTabs();
+    }, error => {
+      if (this.restoration !== restoration) { return; }
+      console.error('Codex Ext: Failed to activate Codex during tab restoration.', error);
+      finish();
+    });
+    return { dispose };
+  }
+
+  public syncConversationTabs(): void {
+    const previous = this.tabs;
+    const current = new Map<string, ConversationTab>();
+    const groups = [...vscode.window.tabGroups.all].sort((left, right) => left.viewColumn - right.viewColumn);
+    for (const group of groups) {
+      const tabs = group.tabs;
+      for (const [index, tab] of tabs.entries()) {
+        const uri = getTabInputUri(tab.input);
+        const key = uri && conversationKey(uri);
+        if (!uri || !key) { continue; }
+        if (!current.has(key) || (tab.isActive && group.isActive)) {
+          current.set(key, { tab, uri, index, tabCount: tabs.length });
+        }
+      }
+    }
+    this.tabs = current;
+
+    const restoration = this.restoration;
+    const order = new Set<string>();
+    for (const key of this.order) {
+      const prior = previous.get(key);
+      if (current.has(key) || this.reloading.has(key) || this.correcting === key || (restoration && !prior)) {
+        order.add(key);
+      } else if (prior?.uri.path === '/extension/panel/new') {
+        // Editor position preserves opening order without assigning a thread ID to the draft.
+        const replacement = [...current].find(([id, entry]) => !previous.has(id) && !this.order.includes(id)
+          && isPersistentConversationUri(entry.uri) && (entry.tab === prior.tab || (
+            entry.tab.group === prior.tab.group && entry.index === prior.index && entry.tabCount === prior.tabCount)));
+        if (replacement) {
+          const [id, entry] = replacement;
+          order.add(id);
+          const desiredColumn = restoration?.columns.get(key);
+          if (desiredColumn != null) { restoration?.columns.set(id, desiredColumn); }
+          if (restoration?.corrected.has(key)) { restoration.corrected.add(id); }
+        }
+      }
+    }
+    for (const key of current.keys()) { order.add(key); }
+    const keys = [...order];
+    if (keys.length !== this.order.length || keys.some((key, index) => key !== this.order[index])) {
+      this.order = keys;
+      this.saveTabState('sessionControls.openOrder', keys);
+    }
+
+    const entries: [string, vscode.ViewColumn][] = [];
+    for (const key of order) {
+      const observed = current.get(key)?.tab.group.viewColumn;
+      if (restoration && observed != null && !restoration.columns.has(key)) {
+        restoration.columns.set(key, observed);
+      }
+      const awaitingCorrection = restoration && (!restoration.corrected.has(key) || this.correcting === key);
+      const column = (awaitingCorrection ? restoration.columns.get(key) : observed) ?? this.columns[key];
+      if (column != null) { entries.push([key, column]); }
+    }
+    const columns = Object.fromEntries(entries);
+    if (JSON.stringify(columns) !== JSON.stringify(this.columns)) {
+      this.columns = columns;
+      this.saveTabState('sessionControls.columns', columns);
+    }
+    if (restoration?.ready && !this.correcting) { this.restoreNextTab(restoration); }
+  }
+
+  private saveTabState(key: string, value: unknown): void {
+    void this.workspaceState.update(key, value).then(undefined, error => {
+      console.error('Codex Ext: Failed to save conversation tab state.', error);
+    });
+  }
+
+  private restoreNextTab(restoration: TabRestoration): void {
+    for (const key of this.order) {
+      const entry = this.tabs.get(key);
+      const column = restoration.columns.get(key);
+      if (!entry || entry.tab.isDirty || column == null || entry.tab.group.viewColumn === column
+        || restoration.corrected.has(key) || !vscode.window.tabGroups.all.some(group => group.viewColumn === column)) {
+        continue;
+      }
+      restoration.corrected.add(key);
+      this.correcting = key;
+      void this.openConversationUri(entry.uri, column, true, entry.tab.isPreview).catch(error => {
+        console.error('Codex Ext: Failed to restore the conversation tab column.', error);
+      }).finally(() => {
+        this.correcting = undefined;
+        this.syncConversationTabs();
+      });
+      return;
+    }
+  }
+
+  private conversationColumn(fallback: vscode.ViewColumn): vscode.ViewColumn {
+    for (const key of this.order) {
+      const entry = this.tabs.get(key);
+      if (entry) { return entry.tab.group.viewColumn; }
+    }
+    return fallback;
+  }
 
   public listSessions(force = false): Promise<readonly CodexSession[]> {
     return this.reader.list(this.getCodexHome(), force);
@@ -23,7 +180,14 @@ export class CodexSessionClient {
 
   public async openSession(session: CodexSession): Promise<void> {
     await this.activateOfficialCodex();
-    await this.openConversationUri(createConversationUri(session.sessionId), vscode.ViewColumn.One);
+    this.syncConversationTabs();
+    const uri = createConversationUri(session.sessionId);
+    const existing = this.tabs.get(uri.path);
+    if (existing) {
+      await this.openConversationUri(existing.uri, existing.tab.group.viewColumn, false, existing.tab.isPreview);
+    } else {
+      await this.openConversationUri(uri, this.conversationColumn(vscode.ViewColumn.One));
+    }
   }
 
   public activeId(): string | undefined {
@@ -39,8 +203,9 @@ export class CodexSessionClient {
       throw new Error(vscode.l10n.t('Select an open Codex conversation tab to reload it.'));
     }
     const key = source.toString();
-    if (this.reloading.has(key)) { return; }
-    this.reloading.add(key);
+    const reloadKey = conversationKey(source) ?? key;
+    if (this.reloading.has(reloadKey)) { return; }
+    this.reloading.add(reloadKey);
     try {
       const matches = vscode.window.tabGroups.all.flatMap(group => group.tabs)
         .filter(tab => getTabInputUri(tab.input)?.toString() === key);
@@ -82,7 +247,8 @@ export class CodexSessionClient {
         await this.openConversationUri(source, column);
       }
     } finally {
-      this.reloading.delete(key);
+      this.reloading.delete(reloadKey);
+      this.syncConversationTabs();
     }
   }
 
@@ -104,7 +270,6 @@ export class CodexSessionClient {
     }
   }
 
-  /** Open an independent official draft in the current group. */
   public async createSession(): Promise<vscode.Uri> {
     await this.activateOfficialCodex();
     // The official command always opens the same `/new` URI, so VS Code focuses
@@ -118,33 +283,33 @@ export class CodexSessionClient {
       path: '/extension/panel/new',
       fragment: `codex-ext-draft-${randomUUID()}`
     });
-    await vscode.commands.executeCommand('vscode.openWith', uri, 'chatgpt.conversationEditor', {
-      viewColumn: vscode.ViewColumn.Active,
-      preview: false,
-      preserveFocus: false
-    });
+    this.syncConversationTabs();
+    await this.openConversationUri(uri, this.conversationColumn(vscode.ViewColumn.Active));
     return uri;
   }
 
   /** Reads the account allowance exposed by the official Codex app-server. */
   public async readUsage(): Promise<CodexUsage> {
+    const command = 'codexExt.localBridge.readUsage';
+    let usage: CodexUsage | undefined;
     try {
-      const usage = await vscode.commands.executeCommand<CodexUsage | undefined>('codexExt.localBridge.readUsage');
-      if (!usage) {
-        throw new Error(vscode.l10n.t('The local usage bridge returned no data.'));
-      }
-      return usage;
+      usage = await vscode.commands.executeCommand<CodexUsage | undefined>(command);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      throw new Error(vscode.l10n.t('Local usage helper is unavailable. Update Codex Ext and install its Local Bridge: {0}', detail));
+      if (detail.toLowerCase() === `command '${command.toLowerCase()}' not found`) {
+        throw new Error(vscode.l10n.t('Install and enable Codex Ext Local Bridge on the VS Code client to read local usage.'));
+      }
+      throw new Error(vscode.l10n.t('Could not read local Codex usage: {0}', detail));
     }
+    if (!usage) { throw new Error(vscode.l10n.t('The local usage bridge returned no data.')); }
+    return usage;
   }
 
-  private async openConversationUri(uri: vscode.Uri, viewColumn: vscode.ViewColumn): Promise<void> {
+  private async openConversationUri(uri: vscode.Uri, viewColumn: vscode.ViewColumn, preserveFocus = false, preview = false): Promise<void> {
     await vscode.commands.executeCommand('vscode.openWith', uri, 'chatgpt.conversationEditor', {
       viewColumn,
-      preview: false,
-      preserveFocus: false
+      preview,
+      preserveFocus
     });
   }
 
@@ -395,6 +560,12 @@ function createConversationUri(sessionId: string): vscode.Uri {
 /** Only a real thread route is safe to recreate automatically after sleep. */
 function isPersistentConversationUri(uri: vscode.Uri): boolean {
   return uri.scheme === 'openai-codex' && /^\/local\/[^/]+$/.test(uri.path);
+}
+
+function conversationKey(uri: vscode.Uri): string | undefined {
+  if (isPersistentConversationUri(uri)) { return uri.path; }
+  if (uri.scheme === 'openai-codex' && uri.path === '/extension/panel/new') { return uri.toString(); }
+  return undefined;
 }
 
 function delay(milliseconds: number): Promise<void> {

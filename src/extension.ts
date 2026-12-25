@@ -8,7 +8,7 @@ const SHOW_ALL_SETTING = 'showAllSessions';
 
 export function activate(context: vscode.ExtensionContext): void {
   const bindings = new WorkspaceBindingStore(context.workspaceState);
-  const sessions = new CodexSessionClient();
+  const sessions = new CodexSessionClient(context.workspaceState);
   const getShowAll = (): boolean => vscode.workspace.getConfiguration(CONFIGURATION_SECTION).get<boolean>(SHOW_ALL_SETTING, false);
   const manager = new SessionControlsWebviewProvider(getShowAll(), bindings, context.workspaceState);
 
@@ -43,7 +43,10 @@ export function activate(context: vscode.ExtensionContext): void {
     void refreshSessions(false);
     if (Date.now() - lastUsage >= 300000) { void refreshUsage(); }
   };
-  const syncTab = () => manager.setActive(sessions.activeId());
+  const syncTab = () => {
+    sessions.syncConversationTabs();
+    manager.setActive(sessions.activeId());
+  };
   const timer = setInterval(syncVisible, 15000);
 
   const setShowAll = async (showAll: boolean): Promise<void> => {
@@ -207,6 +210,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeWorkspaceFolders(() => manager.refresh())
   );
   context.subscriptions.push(new ResumeRecoveryMonitor(sessions));
+  context.subscriptions.push(sessions.startRestoring());
   syncTab();
 }
 
